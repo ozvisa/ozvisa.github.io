@@ -33,6 +33,11 @@ button,input,textarea,select{font:inherit;color:inherit}
 .muted{color:var(--muted)}
 .small{font-size:13px}
 .wrap{max-width:720px;margin:0 auto;padding:16px 16px 80px}
+/* zobrazenie vložené do inej stránky */
+body.embed .wrap{padding:10px 12px 16px}
+body.embed .s-foot{display:none}
+body.embed:not(.screen){min-height:0}
+.emb-code{font-family:ui-monospace,Menlo,monospace;font-size:12px;min-height:96px;resize:vertical;word-break:break-all}
 .wide{max-width:1100px}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .spread{justify-content:space-between}
@@ -516,7 +521,7 @@ function resetState() {
     role: null, ev: null, key: null, q: new Map(), polls: new Map(), results: {}, mine: {}, totals: {},
     myVotes: new Set(), since: null, lastFull: 0, offset: S.offset || 0, board: null, boardAt: 0, watch: null,
     timer: null, inFlight: false, again: false, netErr: 0, prevStatus: {}, lastActive: undefined,
-    ui: { tab: 'qa', sort: 'top', qf: 'live', atab: 'qa' }, brand: null, draft: null
+    ui: { tab: 'qa', sort: 'top', qf: 'live', atab: 'qa' }, brand: null, draft: null, live: false
   });
 }
 resetState();
@@ -535,6 +540,7 @@ async function runSync(token) {
     S.netErr++;
     setConn(false);
     if (/neexistuje/.test(e.message)) { stopSync(); renderGone(); return; }
+    if (/nie je povolené/.test(e.message)) { stopSync(); renderError(e.message + '. Organizátor ho zapne v nastaveniach udalosti.'); return; }
     if (/Neplatný kľúč/.test(e.message)) { stopSync(); if (S.key && S.key === master()) loginExpired(); else renderError('Odkaz organizátora je neplatný.'); return; }
   } finally { S.inFlight = false; }
   if (token !== syncToken) return;
@@ -550,7 +556,7 @@ async function doSync(token) {
   const full = !S.since;
   const data = await rpc('sync', {
     p_event: S.ev.id, p_participant: PID, p_since: S.since,
-    p_key: S.key || null, p_watch: S.watch || null
+    p_key: S.key || null, p_watch: S.watch || null, ...(S.live ? { p_live: true } : {})
   });
   if (token !== syncToken) return;
   const now = new Date(data.now).getTime();
@@ -724,7 +730,7 @@ async function route() {
   stopSync();
   closeModal();
   resetState();
-  document.body.classList.remove('screen', 'fs');
+  document.body.classList.remove('screen', 'fs', 'embed');
   document.documentElement.classList.remove('fs');
   applyTheme();
   window.scrollTo(0, 0);
@@ -734,7 +740,8 @@ async function route() {
   if (!sb) return renderError('Nepodarilo sa načítať knižnicu Supabase. Skontroluj internet a obnov stránku.');
   const r = parseRoute();
   try {
-    if (r.view === 'e' && r.a) return await enterParticipant(r.a);
+    if (r.view === 'e' && r.a) { if (r.b === 'embed') document.body.classList.add('embed'); return await enterParticipant(r.a); }
+    if (r.view === 'live' && r.a) { document.body.classList.add('embed'); return await enterScreen(r.a, null, true); }
     if (r.view === 'login') return renderLogin();
     if (r.view === 'admin' && !r.a) return master() ? await renderDashboard() : renderLogin('#/admin');
     if ((r.view === 'admin' || r.view === 'screen') && r.a && !r.b) {
@@ -1262,6 +1269,13 @@ async function enterAdmin(code, key) {
             <div><div class="small muted">Pre účastníkov</div><div class="linkbox"><input readonly value="${esc(joinUrl(ev.code))}"><button class="btn sm" data-act="copy" data-v="${esc(joinUrl(ev.code))}">Kopírovať</button></div></div>
             <div><div class="small muted">Organizátor (tajný – nezdieľaj)</div><div class="linkbox"><input readonly value="${esc(baseUrl() + '#/admin/' + ev.code + keyPart(key))}"><button class="btn sm" data-act="copy" data-v="${esc(baseUrl() + '#/admin/' + ev.code + keyPart(key))}">Kopírovať</button></div></div>
             <p class="muted small">${key === master() ? 'Odkaz funguje po prihlásení tvojím heslom organizátora.' : 'Odkaz organizátora si ulož. Kto ho má, môže udalosť spravovať – aj bez hesla.'}</p></div>
+          <div class="card stack" id="embedCard"><h3>Vloženie na web</h3>
+            <p class="muted small" style="margin:0">Skopíruj kód a vlož ho do svojej stránky (vo WordPresse blok <b>Vlastné HTML</b>, vo Wixe <b>Vložiť kód / Embed HTML</b> a pod.).</p>
+            <div class="seg" id="embType"><button data-act="embType" data-v="e" class="on">Hlasovanie pre účastníkov</button><button data-act="embType" data-v="live">Živé plátno</button></div>
+            <label class="check small" id="embLiveRow" hidden><input type="checkbox" data-toggle="embed_live"><span><b>Povoliť verejné živé plátno</b><br><span class="muted">Ktokoľvek s kódom uvidí to, čo je práve na plátne – vrátane výsledkov zobrazeného hlasovania.</span></span></label>
+            <textarea class="emb-code" id="embCode" readonly></textarea>
+            <div class="row"><button class="btn sm primary" data-act="copyEmbed">Kopírovať kód</button><a class="btn sm ghost" id="embPreview" target="_blank" rel="noopener">Ukážka ↗</a></div>
+            <p class="muted small" style="margin:0">Kód obsahuje kód udalosti. Ak ho zmeníš, treba kód na vloženie skopírovať a vložiť znova.</p></div>
           <div class="card stack"><h3>Vymazať udalosť</h3><p class="muted small">Natrvalo vymaže udalosť, otázky aj všetky odpovede.</p>
             <div><button class="btn danger" data-act="delEvent">Vymazať udalosť</button></div></div>
         </div>
@@ -1328,6 +1342,7 @@ function renderAdmin() {
   setHTML($('#modePoll'), shown.length ? `<label class="field"><span>Hlasovanie na plátne</span><select data-change="presentPoll">
     <option value="">— vyber —</option>${shown.map(p => `<option value="${p.id}" ${ev.present_poll === p.id ? 'selected' : ''}>${esc(KINDS[p.kind].short + ': ' + p.title)}</option>`).join('')}</select></label>` : '');
   $$('[data-toggle]').forEach(c => { c.checked = !!ev[c.dataset.toggle]; });
+  renderEmbed();
 }
 function nextPoll() {
   const polls = sortedPolls();
@@ -1438,6 +1453,28 @@ async function savePoll(f, run) {
     toast(run ? 'Hlasovanie beží' : 'Uložené');
     kick();
   });
+}
+function embedCode(type) {
+  const ev = S.ev, title = esc('Ozvi sa! – ' + ev.name);
+  if (type === 'live') {
+    const src = baseUrl() + '#/live/' + ev.code;
+    return { src, html: `<div style="position:relative;width:100%;aspect-ratio:16/9"><iframe src="${src}" title="${title}" style="position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:12px" allow="fullscreen" allowfullscreen loading="lazy"></iframe></div>` };
+  }
+  const src = baseUrl() + '#/e/' + ev.code + '/embed';
+  return { src, html: `<iframe src="${src}" title="${title}" style="width:100%;max-width:520px;height:720px;border:0;border-radius:12px" allow="clipboard-write" loading="lazy"></iframe>` };
+}
+function renderEmbed() {
+  const card = $('#embedCard'); if (!card || !S.ev) return;
+  const type = S.ui.embType || 'e', live = type === 'live';
+  $$('#embType button').forEach(b => b.classList.toggle('on', b.dataset.v === type));
+  $('#embLiveRow').hidden = !live;
+  const c = embedCode(type), blocked = live && !S.ev.embed_live;
+  const ta = $('#embCode');
+  ta.value = blocked ? 'Najprv zaškrtni „Povoliť verejné živé plátno“.' : c.html;
+  ta.disabled = blocked;
+  $('[data-act=copyEmbed]').disabled = blocked;
+  $('#embPreview').href = c.src;
+  $('#embPreview').hidden = blocked;
 }
 async function loadFeatured() {
   try {
@@ -1582,12 +1619,14 @@ async function saveBrand(btn) {
 /* =====================================================================
    PLÁTNO (projektor)
    ===================================================================== */
-async function enterScreen(code, key) {
+async function enterScreen(code, key, live) {
   loading();
-  const ev = await rpc('admin_login', { p_code: code, p_key: key });
+  const ev = live ? await rpc('get_event', { p_code: code }) : await rpc('admin_login', { p_code: code, p_key: key });
+  if (!ev) return renderError('Udalosť s kódom ' + String(code).toUpperCase() + ' neexistuje.');
   S.role = 'screen';
   S.ev = ev;
-  S.key = key;
+  S.key = live ? null : key;
+  S.live = !!live;
   document.body.classList.add('screen');
   updateFs();
   document.title = 'Plátno · ' + ev.name;
@@ -1737,6 +1776,8 @@ const ACTIONS = {
   async saveRun() { await savePoll($('#editor'), true); },
   async mode(el) { await busy(el, () => adminEvent({ present_mode: el.dataset.v })); },
   share() { openShareModal(false); },
+  embType(el) { S.ui.embType = el.dataset.v; renderEmbed(); },
+  copyEmbed() { copyText(embedCode(S.ui.embType || 'e').html); },
   async feature(el) {
     const id = el.dataset.id || null;
     await busy(el, async () => {
