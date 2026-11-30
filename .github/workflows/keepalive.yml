@@ -1,12 +1,15 @@
 # Udržiava bezplatnú databázu Supabase v chode.
-# Supabase uspí bezplatný projekt po 7 dňoch bez používania – táto úloha sa mu ozve každé 3 dni.
+# Supabase uspí bezplatný projekt, ak počas týždňa nevidí dosť aktivity v databáze
+# (podľa ich dokumentácie stačí zvyčajne pár požiadaviek denne).
+# Táto úloha sa preto ozve KAŽDÝ DEŇ a urobí niekoľko dotazov vrátane zápisu.
 # GitHub zas vypína plánované úlohy v repozitári, kde sa 60 dní nič nezmenilo,
 # preto raz za mesiac zapíše dátum do súboru keepalive.txt.
 name: Udržiavanie databázy v chode
 
 on:
   schedule:
-    - cron: '17 6 */3 * *'
+    - cron: '17 6 * * *'
+    - cron: '47 18 * * *'
   workflow_dispatch:
 
 permissions:
@@ -15,22 +18,31 @@ permissions:
 jobs:
   ping:
     runs-on: ubuntu-latest
+    env:
+      URL: https://psgwanvqltxnmogpuszk.supabase.co
+      KEY: sb_publishable_YmNVGjen-rxLukxfNRgckA_lrDqiHdJ
     steps:
-      - name: Ozvať sa databáze
+      - name: Ozvať sa databáze (zápis + čítanie)
         run: |
-          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
-            "https://psgwanvqltxnmogpuszk.supabase.co/rest/v1/rpc/get_event" \
-            -H "apikey: sb_publishable_YmNVGjen-rxLukxfNRgckA_lrDqiHdJ" \
-            -H "Content-Type: application/json" \
-            -d '{"p_code":"KEEPALIVE"}')
-          echo "Databáza odpovedala kódom $code"
-          test "$code" = "200"
+          ok=0
+          for i in 1 2 3; do
+            # zápis „srdcového tepu“ – najspoľahlivejšie sa počíta ako aktivita
+            w=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$URL/rest/v1/rpc/keepalive" \
+                -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}')
+            # bežné čítanie, ako keď niekto otvorí stránku
+            r=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$URL/rest/v1/rpc/get_home" \
+                -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}')
+            echo "Pokus $i: zápis $w, čítanie $r"
+            if [ "$w" = "200" ] || [ "$r" = "200" ]; then ok=1; fi
+            sleep 20
+          done
+          test "$ok" = "1"
 
       - uses: actions/checkout@v4
 
       - name: Raz za mesiac zapísať dátum (aby GitHub úlohu nevypol)
         run: |
-          if [ "$(date +%d)" -le 3 ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$(date +%d)" = "01" ] && [ "$(date +%H)" -lt 12 ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             date -u +"%Y-%m-%d %H:%M UTC" > keepalive.txt
             git config user.name "ozvisa-bot"
             git config user.email "ozvisa-bot@users.noreply.github.com"
